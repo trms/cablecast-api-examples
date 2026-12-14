@@ -1,6 +1,6 @@
 
-export const SERVER_BASE_URL = 'https://eng-demo.cablecast.tv';
-export const USERNAME = 'admin';
+export const SERVER_BASE_URL = process.env.SERVER_BASE_URL ?? 'https://eng-demo.cablecast.tv';
+export const USERNAME = process.env.CABLECAST_USERNAME ?? 'admin';
 export const PASSWORD = process.env.CABLECAST_PASSWORD ?? 'yourpassword';
 
 export async function cablecastAPIRequest(endpoint, method = 'GET', body, parseResponse = true) {
