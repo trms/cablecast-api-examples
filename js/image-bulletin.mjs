@@ -12,8 +12,8 @@ import { basename, extname } from 'path';
  *                                               Creates a Picture bulletin (in its own group) with
  *                                               Status "Uploaded".
  *   3. GET  /CablecastCGAPI/v1/bulletins/{id} - Fetch the full bulletin
- *   4. PUT  /CablecastCGAPI/v1/bulletins/{id} - Save it with a schedule. This moves it out of
- *                                               "Uploaded" and into the normal lifecycle.
+ *   4. PUT  /CablecastCGAPI/v1/bulletins/{id} - Save it. This moves it out of "Uploaded" and
+ *                                               into the normal lifecycle.
  *
  * Things to know about the CG API:
  *   - It lives at /CablecastCGAPI (not /cablecastapi) and uses PascalCase JSON, except for
@@ -24,20 +24,20 @@ import { basename, extname } from 'path';
  *   - The image part must carry an image/* Content-Type. The server treats
  *     application/octet-stream as a zip package, not an image.
  *   - The image is resized to the zone's graphics dimensions and stored as a JPEG.
+ *   - Uploaded bulletins are unscheduled (IsScheduled: false), so they run until deleted.
+ *     DateTimeOn/DateTimeOff are ignored unless IsScheduled is true.
  *   - After the PUT the status will be "Queued" if the user has the Auto Authorize Bulletins
  *     right in the zone, otherwise "Hold" (waiting for approval). The CG schedule manager then
- *     moves Queued bulletins to "Current" when they're within their schedule.
+ *     moves Queued bulletins to "Current".
  *
  * Usage:
- *   node image-bulletin.mjs <path-to-image> <zone-id-or-name> [days]
- *
- *   days: how many days the bulletin should run, starting today (default 7).
+ *   node image-bulletin.mjs <path-to-image> <zone-id-or-name>
  *
  * Run with no zone to list the available zones:
  *   node image-bulletin.mjs ./flyer.png
  *
  * Example:
- *   node image-bulletin.mjs ./flyer.png "Main Zone" 14
+ *   node image-bulletin.mjs ./flyer.png "Main Zone"
  *
  * Set CG_SERVER_BASE_URL in .env if Cablecast CG is on a different host than Cablecast.
  */
@@ -73,31 +73,17 @@ async function cgRequest(endpoint, method = 'GET', body) {
     return response.json();
 }
 
-// The CG API sends DateTimes as server-local time without an offset, e.g. "2026-12-14T00:00:00".
-// Do the date math on the string so the JS process's timezone never shifts the value.
-function endOfDayAfter(dateTimeString, daysToAdd) {
-    const [year, month, day] = dateTimeString.slice(0, 10).split('-').map(Number);
-    const end = new Date(Date.UTC(year, month - 1, day + daysToAdd));
-    return `${end.toISOString().slice(0, 10)}T23:59:59`;
-}
-
 async function main() {
-    const [filePath, zoneArg, daysArg = '7'] = process.argv.slice(2);
-    const days = parseInt(daysArg, 10);
+    const [filePath, zoneArg] = process.argv.slice(2);
 
     if (!filePath) {
-        console.error('Usage: node image-bulletin.mjs <path-to-image> <zone-id-or-name> [days]');
+        console.error('Usage: node image-bulletin.mjs <path-to-image> <zone-id-or-name>');
         process.exit(1);
     }
 
     const mimeType = IMAGE_MIME_TYPES[extname(filePath).toLowerCase()];
     if (!mimeType) {
         console.error(`Unsupported image type: ${extname(filePath)}. Supported: ${Object.keys(IMAGE_MIME_TYPES).join(', ')}`);
-        process.exit(1);
-    }
-
-    if (Number.isNaN(days) || days < 1) {
-        console.error('days must be a whole number of 1 or more');
         process.exit(1);
     }
 
@@ -138,17 +124,14 @@ async function main() {
     // Step 3: Get the full bulletin. PUT replaces every field, so start from the server's copy.
     const bulletin = await cgRequest(`/bulletins/${uploaded.id}`);
 
-    // Step 4: Set the schedule and save. The upload defaults DateTimeOff to the end of today,
-    // so extend it. Leaving Status as "Uploaded" is fine: the PUT moves it to Queued (or Hold).
-    bulletin.DateTimeOff = endOfDayAfter(bulletin.DateTimeOn, days - 1);
-
+    // Step 4: Save it unchanged. The PUT moves Status from "Uploaded" to Queued (or Hold).
+    // Change any properties here first if you want, e.g. set IsScheduled and DateTimeOff.
     const saved = await cgRequest(`/bulletins/${bulletin.id}`, 'PUT', bulletin);
 
     console.log('');
     console.log('Image bulletin created!');
     console.log(`  Bulletin ID: ${saved.id}`);
     console.log(`  Description: ${saved.Description}`);
-    console.log(`  Runs:        ${saved.DateTimeOn} to ${saved.DateTimeOff}`);
     console.log(`  Status:      ${saved.Status}`);
     if (saved.Status === 'Hold') {
         console.log('  This user lacks Auto Authorize Bulletins in this zone; the bulletin needs approval before it airs.');
